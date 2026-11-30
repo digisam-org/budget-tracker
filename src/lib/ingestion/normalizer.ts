@@ -42,13 +42,21 @@ export function standardizeDate(dateStr: string): string {
  * Normalizes raw key-value record from CSV row into unified transaction model
  */
 export function normalizeBankRow(
-  row: Record<string, string>,
+  row: Record<string, unknown>,
   bank: SupportedBank
 ): NormalizedTransaction | null {
-  // Normalize row keys to lowercase
+  // Normalize row keys to lowercase and safely coerce non-string values (e.g. PapaParse __parsed_extra arrays)
   const record: Record<string, string> = {};
   for (const [key, value] of Object.entries(row)) {
-    record[key.trim().toLowerCase()] = (value || '').trim();
+    const cleanKey = String(key ?? '').trim().toLowerCase();
+    if (!cleanKey || cleanKey === '__parsed_extra') continue;
+    if (Array.isArray(value)) {
+      record[cleanKey] = value.map((v) => String(v ?? '').trim()).join(' ').trim();
+    } else if (value === null || value === undefined) {
+      record[cleanKey] = '';
+    } else {
+      record[cleanKey] = String(value).trim();
+    }
   }
 
   try {
@@ -159,20 +167,43 @@ export function normalizeBankRow(
         const date = dateKey ? standardizeDate(record[dateKey]) : '';
 
         let amount = 0;
-        const debitKey = Object.keys(record).find((k) => k.includes('debit') || k.includes('out'));
-        const creditKey = Object.keys(record).find((k) => k.includes('credit') || k.includes('in'));
+        const debitKey = Object.keys(record).find(
+          (k) =>
+            k.includes('debit') ||
+            k.includes('paid out') ||
+            k.includes('money out') ||
+            k.includes('withdrawal') ||
+            k === 'out'
+        );
+        const creditKey = Object.keys(record).find(
+          (k) =>
+            k.includes('credit') ||
+            k.includes('paid in') ||
+            k.includes('money in') ||
+            k.includes('deposit') ||
+            k === 'in'
+        );
 
         if (debitKey || creditKey) {
           const debit = debitKey && record[debitKey] ? parseToPence(record[debitKey]) : 0;
           const credit = creditKey && record[creditKey] ? parseToPence(record[creditKey]) : 0;
           amount = credit > 0 ? credit : -Math.abs(debit);
         } else {
-          const amountKey = Object.keys(record).find((k) => k.includes('amount') || k.includes('value'));
+          const amountKey = Object.keys(record).find(
+            (k) => k.includes('amount') || k.includes('value')
+          );
           amount = amountKey ? parseToPence(record[amountKey]) : 0;
         }
 
         const descKey = Object.keys(record).find(
-          (k) => k.includes('desc') || k.includes('memo') || k.includes('details') || k.includes('name')
+          (k) =>
+            k.includes('desc') ||
+            k.includes('memo') ||
+            k.includes('details') ||
+            k.includes('merchant') ||
+            k.includes('payee') ||
+            k.includes('narrative') ||
+            k.includes('name')
         );
         const rawDescription = descKey ? record[descKey] : Object.values(record).join(' ');
 

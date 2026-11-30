@@ -789,13 +789,22 @@ export async function ingestLocalData(params: {
     detectedBank = visionResult.detectedBank;
     detectionConfidence = 95;
   } else if (params.file) {
-    const text = await params.file.text();
-    const parsed = Papa.parse<Record<string, string>>(text, {
+    const rawCsv = (await params.file.text()).replace(/^\uFEFF/, '');
+    // Skip any bank preamble metadata rows (e.g. Nationwide/Santander/NatWest account summary headers)
+    // until we reach the real CSV header row containing a "date" column and delimiters.
+    const rawLines = rawCsv.split(/\r?\n/);
+    const headerIdx = rawLines.findIndex((line) => {
+      const lower = line.toLowerCase();
+      return lower.includes('date') && (lower.includes(',') || lower.includes('\t') || lower.includes(';'));
+    });
+    const cleanedCsv = headerIdx > 0 ? rawLines.slice(headerIdx).join('\n') : rawCsv;
+
+    const parsed = Papa.parse<Record<string, unknown>>(cleanedCsv, {
       header: true,
       skipEmptyLines: true,
     });
 
-    const headers = parsed.meta.fields || [];
+    const headers = (parsed.meta.fields || []).map((h) => String(h ?? ''));
     const detection = detectBankFormat(headers);
     detectedBank = detection.bank;
     detectionConfidence = detection.confidence;
